@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="my">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Money Saver MM</title>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Padauk:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Padauk', sans-serif; background-color: #f8fafc; }
+        .calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+        
+        /* Animations */
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes slideDown { from { transform: translate(-50%, -100%); opacity: 0; } to { transform: translate(-50%, 20px); opacity: 1; } }
+        
+        .animate-fade-in { animation: fadeIn 0.4s ease-out forwards; }
+        .toast-msg { animation: slideDown 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
+        
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+
+        .glass { background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px); }
+        .input-field { transition: all 0.2s; }
+        .input-field:focus { transform: scale(1.01); background-color: #fff; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); }
+    </style>
+</head>
+<body>
+
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo } = React;
+
+        const COUNTRY_DATA = {
+            TH: { name: 'ထိုင်း', flag: '🇹🇭', symbol: 'THB', defaultIncome: 15000, defaultFixed: 3000, defaultGoal: 5000 },
+            MM: { name: 'မြန်မာ', flag: '🇲🇲', symbol: 'Ks', defaultIncome: 300000, defaultFixed: 100000, defaultGoal: 50000 },
+            JP: { name: 'ဂျပန်', flag: '🇯🇵', symbol: '¥', defaultIncome: 200000, defaultFixed: 80000, defaultGoal: 50000 },
+            MY: { name: 'မလေးရှား', flag: '🇲🇾', symbol: 'RM', defaultIncome: 1500, defaultFixed: 400, defaultGoal: 500 },
+            SG: { name: 'စင်ကာပူ', flag: '🇸🇬', symbol: 'SGD', defaultIncome: 2500, defaultFixed: 800, defaultGoal: 1000 },
+            KH: { name: 'ကမ္ဘောဒီးယား', flag: '🇰🇭', symbol: '$', defaultIncome: 300, defaultFixed: 100, defaultGoal: 100 }, 
+        };
+
+        function App() {
+            // --- STATE ---
+            const [currentPage, setCurrentPage] = useState('home');
+            const [selectedCountry, setSelectedCountry] = useState(() => localStorage.getItem('selectedCountry') || 'TH');
+            
+            const [income, setIncome] = useState(() => Number(localStorage.getItem('income')) || COUNTRY_DATA['TH'].defaultIncome);
+            const [fixedCost, setFixedCost] = useState(() => Number(localStorage.getItem('fixedCost')) || COUNTRY_DATA['TH'].defaultFixed);
+            const [savingsGoal, setSavingsGoal] = useState(() => Number(localStorage.getItem('savingsGoal')) || COUNTRY_DATA['TH'].defaultGoal);
+            const [expenses, setExpenses] = useState(() => JSON.parse(localStorage.getItem('expenses')) || []);
+
+            const [showCalc, setShowCalc] = useState(false);
+            const [calcDetails, setCalcDetails] = useState(() => JSON.parse(localStorage.getItem('calcDetails')) || { rent: '', phone: '', other: '' });
+
+            const [showToast, setShowToast] = useState(false);
+            const [viewDate, setViewDate] = useState(new Date()); 
+            const [selectedDateKey, setSelectedDateKey] = useState(new Date().toISOString().split('T')[0]); 
+
+            const [food, setFood] = useState('');
+            const [transport, setTransport] = useState('');
+            const [customItems, setCustomItems] = useState([{ id: Date.now(), title: '', amount: '' }]);
+
+            const currency = COUNTRY_DATA[selectedCountry].symbol;
+
+            useEffect(() => {
+                localStorage.setItem('selectedCountry', selectedCountry);
+                localStorage.setItem('income', income);
+                localStorage.setItem('fixedCost', fixedCost);
+                localStorage.setItem('savingsGoal', savingsGoal);
+                localStorage.setItem('expenses', JSON.stringify(expenses));
+                localStorage.setItem('calcDetails', JSON.stringify(calcDetails));
+            }, [selectedCountry, income, fixedCost, savingsGoal, expenses, calcDetails]);
+
+            useEffect(() => {
+                if (showToast) {
+                    const timer = setTimeout(() => setShowToast(false), 3000);
+                    return () => clearTimeout(timer);
+                }
+            }, [showToast]);
+
+            const handleCountryChange = (code) => {
+                if(code === selectedCountry) return;
+                const newDefaults = COUNTRY_DATA[code];
+                setSelectedCountry(code);
+                setIncome(newDefaults.defaultIncome);
+                setFixedCost(newDefaults.defaultFixed);
+                setSavingsGoal(newDefaults.defaultGoal);
+            };
+
+            const getTodayKey = () => new Date().toISOString().split('T')[0];
+            const todayKey = getTodayKey();
+
+            const todayExpensesList = expenses.filter(e => e.dateKey === todayKey);
+            const totalExpensesToday = todayExpensesList.reduce((acc, curr) => acc + curr.amount, 0);
+            const availableForMonth = income - fixedCost - savingsGoal;
+            const dailyBudgetLimit = Math.floor(availableForMonth / 30); 
+            const remainingToday = dailyBudgetLimit - totalExpensesToday;
+
+            // --- ANALYSIS ---
+            const categoryBreakdown = useMemo(() => {
+                const groups = expenses.reduce((acc, curr) => {
+                    acc[curr.name] = (acc[curr.name] || 0) + curr.amount;
+                    return acc;
+                }, {});
+                const sorted = Object.entries(groups).sort((a, b) => b[1] - a[1]);
+                const total = sorted.reduce((sum, item) => sum + item[1], 0);
+                return sorted.map(([name, amount]) => ({
+                    name, amount, percent: total > 0 ? Math.round((amount / total) * 100) : 0
+                }));
+            }, [expenses]);
+
+            const applyFixedCostCalc = () => {
+                const total = Number(calcDetails.rent) + Number(calcDetails.phone) + Number(calcDetails.other);
+                setFixedCost(total);
+                setShowCalc(false);
+            };
+
+            const addCustomRow = (e) => {
+                e.preventDefault();
+                setCustomItems([...customItems, { id: Date.now() + Math.random(), title: '', amount: '' }]);
+            };
+            const updateCustomRow = (id, field, value) => {
+                setCustomItems(customItems.map(item => item.id === id ? { ...item, [field]: value } : item));
+            };
+            const removeCustomRow = (id) => {
+                if(customItems.length > 1) {
+                    setCustomItems(customItems.filter(item => item.id !== id));
+                } else {
+                    updateCustomRow(id, 'title', '');
+                    updateCustomRow(id, 'amount', '');
+                }
+            };
+
+            const handleAddAll = (e) => {
+                e.preventDefault();
+                const now = new Date();
+                const timeStr = now.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+                const dateKey = getTodayKey();
+                let currentExpenses = [...expenses];
+                let hasAdded = false;
+
+                const updateOrAddExpense = (name, amountStr, allowMerge) => {
+                    const amount = parseInt(amountStr);
+                    if (!amount) return;
+                    hasAdded = true;
+                    let existingIndex = -1;
+                    if (allowMerge) existingIndex = currentExpenses.findIndex(item => item.dateKey === dateKey && item.name === name);
+
+                    if (existingIndex !== -1) {
+                        currentExpenses[existingIndex].amount += amount;
+                        currentExpenses[existingIndex].time = timeStr;
+                    } else {
+                        currentExpenses.unshift({ id: Date.now() + Math.random(), name: name, amount: amount, time: timeStr, dateKey: dateKey, currency: currency });
+                    }
+                };
+
+                if (food) updateOrAddExpense('ထမင်း/မုန့်', food, true);
+                if (transport) updateOrAddExpense('ကားခ/လမ်းစရိတ်', transport, true);
+                customItems.forEach(item => {
+                    if (item.amount) {
+                        const title = item.title.trim() || 'အထွေထွေ';
+                        updateOrAddExpense(title, item.amount, false); 
+                    }
+                });
+
+                if (hasAdded) {
+                    setExpenses(currentExpenses); 
+                    setFood(''); setTransport(''); setCustomItems([{ id: Date.now(), title: '', amount: '' }]);
+                    setShowToast(true);
+                }
+            };
+            const deleteExpenseItem = (id) => {
+                if(confirm("ဖျက်မှာသေချာလား?")) setExpenses(expenses.filter(item => item.id !== id));
+            };
+            const resetExpenses = () => {
+                if(confirm("မှတ်တမ်းအားလုံးကို ဖျက်မှာသေချာလား?")) setExpenses([]);
+            };
+            const exportData = () => {
+                let csvContent = "data:text/csv;charset=utf-8,Date,Time,Item,Amount,Currency\n";
+                expenses.forEach(e => { csvContent += `${e.dateKey},${e.time},${e.name},${e.amount},${e.currency || currency}\n`; });
+                const encodedUri = encodeURI(csvContent);
+                const link = document.createElement("a");
+                link.setAttribute("href", encodedUri);
+                link.setAttribute("download", `expenses_backup_${getTodayKey()}.csv`);
+                document.body.appendChild(link);
+                link.click();
+            };
+
+            const getDaysInMonth = (date) => {
+                const year = date.getFullYear();
+                const month = date.getMonth();
+                const daysInMonth = new Date(year, month + 1, 0).getDate();
+                const firstDayOfWeek = new Date(year, month, 1).getDay(); 
+                return { daysInMonth, firstDayOfWeek, year, month };
+            };
+            const changeMonth = (offset) => {
+                const newDate = new Date(viewDate.getFullYear(), viewDate.getMonth() + offset, 1);
+                setViewDate(newDate);
+            };
+            const { daysInMonth, firstDayOfWeek, year, month } = getDaysInMonth(viewDate);
+            const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+            const selectedDateExpenses = expenses.filter(e => e.dateKey === selectedDateKey);
+            const selectedDateTotal = selectedDateExpenses.reduce((acc, curr) => acc + curr.amount, 0);
+
+            return (
+                <div className="max-w-md mx-auto min-h-screen bg-slate-50 flex flex-col font-sans relative">
+                    
+                    {/* TOAST */}
+                    {showToast && (
+                        <div className="toast-msg fixed top-4 left-1/2 transform -translate-x-1/2 bg-gray-900 text-white px-6 py-3 rounded-full shadow-2xl flex items-center gap-2 z-50 border border-gray-700">
+                            <span className="text-xl">✨</span><span className="font-bold text-sm">မှတ်တမ်းတင်ပြီးပါပြီ</span>
+                        </div>
+                    )}
+
+                    {/* --- CALCULATOR MODAL --- */}
+                    {showCalc && (
+                        <div className="fixed inset-0 flex items-center justify-center z-50 p-4 bg-black/40 backdrop-blur-sm">
+                            <div className="bg-white rounded-3xl shadow-2xl w-full max-w-sm overflow-hidden animate-fade-in border border-gray-100">
+                                <div className="bg-gradient-to-r from-violet-600 to-indigo-600 p-5 text-white flex justify-between items-center">
+                                    <h3 className="font-bold text-lg">🧮 ပုံသေစရိတ် တွက်မယ်</h3>
+                                    <button onClick={() => setShowCalc(false)} className="text-2xl leading-none opacity-80 hover:opacity-100">&times;</button>
+                                </div>
+                                <div className="p-6 space-y-4">
+                                    {['rent', 'phone', 'other'].map((field, i) => (
+                                        <div key={field}>
+                                            <label className="text-xs font-bold text-gray-500 uppercase tracking-wide block mb-1">
+                                                {field === 'rent' ? 'အိမ်ခန်းငှားခ' : field === 'phone' ? 'ဖုန်း / အင်တာနက်' : 'အခြား လစဉ်ကြေး'}
+                                            </label>
+                                            <input type="number" placeholder="0" className="input-field w-full p-3 rounded-xl bg-slate-100 border-none outline-none font-bold text-gray-700"
+                                                value={calcDetails[field]} onChange={e => setCalcDetails({...calcDetails, [field]: e.target.value})} />
+                                        </div>
+                                    ))}
+                                    <div className="pt-3 border-t border-dashed mt-2 flex justify-between items-center">
+                                        <span className="text-gray-500 text-sm font-medium">စုစုပေါင်း</span>
+                                        <span className="text-2xl font-black text-indigo-600">
+                                            {(Number(calcDetails.rent) + Number(calcDetails.phone) + Number(calcDetails.other)).toLocaleString()}
+                                        </span>
+                                    </div>
+                                    <button onClick={applyFixedCostCalc} className="w-full bg-gray-900 text-white py-4 rounded-xl font-bold shadow-lg active:scale-95 transition hover:bg-black">
+                                        အတည်ပြုမည်
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* --- HOME PAGE --- */}
+                    {currentPage === 'home' && (
+                        <div className="flex-1 pb-28 animate-fade-in">
+                            {/* Modern Header */}
+                            <div className="bg-gradient-to-br from-indigo-600 to-violet-600 p-8 pb-12 text-white rounded-b-[40px] shadow-lg shadow-indigo-200">
+                                <div className="flex justify-between items-center mb-6">
+                                    <div>
+                                        <h1 className="text-2xl font-black tracking-tight">Money Saver</h1>
+                                        <p className="text-indigo-100 text-xs opacity-80">နိုင်ငံရပ်ခြားရောက် မြန်မာများအတွက်</p>
+                                    </div>
+                                    <div className="bg-white/10 backdrop-blur-md p-1 rounded-full pl-3 pr-1 flex items-center">
+                                        <select value={selectedCountry} onChange={(e) => handleCountryChange(e.target.value)} className="bg-transparent text-sm font-bold border-none outline-none text-white cursor-pointer appearance-none mr-2">
+                                            {Object.entries(COUNTRY_DATA).map(([code, data]) => (
+                                                <option key={code} value={code} className="text-gray-900">{data.flag} {data.name}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="px-6 space-y-6 -mt-10">
+                                {/* Dashboard Card */}
+                                <div className={`glass p-6 rounded-3xl shadow-xl border border-white/50 text-center relative overflow-hidden`}>
+                                    <div className={`absolute top-0 left-0 w-full h-1 ${remainingToday < 0 ? 'bg-red-500' : 'bg-emerald-500'}`}></div>
+                                    <p className="text-gray-400 mb-2 text-xs font-bold uppercase tracking-widest">ဒီနေ့ သုံးနိုင်မည့်ငွေ</p>
+                                    <div className={`text-5xl font-black tracking-tighter mb-2 ${remainingToday < 0 ? 'text-red-500' : 'text-gray-800'}`}>
+                                        {remainingToday.toLocaleString()} <span className="text-lg font-bold text-gray-400 align-top mt-2 inline-block">{currency}</span>
+                                    </div>
+                                    <div className="inline-flex items-center gap-2 bg-slate-100 px-3 py-1 rounded-full text-xs font-bold text-slate-500">
+                                        <span>သတ်မှတ်ချက်:</span>
+                                        <span>{dailyBudgetLimit.toLocaleString()} {currency}</span>
+                                    </div>
+                                </div>
+
+                                {/* Chart Widget */}
+                                {categoryBreakdown.length > 0 && (
+                                    <div className="bg-white p-5 rounded-3xl shadow-sm border border-slate-100">
+                                        <h3 className="font-bold text-gray-800 mb-4 text-sm flex items-center gap-2">
+                                            <span className="w-2 h-2 rounded-full bg-indigo-500"></span> အသုံးစရိတ် သုံးသပ်ချက်
+                                        </h3>
+                                        <div className="space-y-4">
+                                            {categoryBreakdown.slice(0, 3).map((item, idx) => (
+                                                <div key={idx}>
+                                                    <div className="flex justify-between text-xs mb-1.5 font-bold">
+                                                        <span className="text-gray-600">{item.name}</span>
+                                                        <span className="text-gray-400">{item.amount.toLocaleString()} ({item.percent}%)</span>
+                                                    </div>
+                                                    <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
+                                                        <div className={`h-full rounded-full ${idx === 0 ? 'bg-indigo-500' : idx === 1 ? 'bg-violet-400' : 'bg-blue-300'}`} style={{ width: `${item.percent}%` }}></div>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Settings Area */}
+                                <div className="bg-white p-5 rounded-3xl shadow-sm border border-slate-100">
+                                    <div className="flex justify-between items-center mb-4">
+                                        <h3 className="font-bold text-gray-800 text-sm flex items-center gap-2">
+                                            <span className="w-2 h-2 rounded-full bg-orange-400"></span> ပြင်ဆင်ရန်
+                                        </h3>
+                                        <button onClick={exportData} className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-600 px-3 py-1.5 rounded-full font-bold transition">
+                                            Backup 📥
+                                        </button>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-3 text-sm">
+                                        <div>
+                                            <label className="text-[10px] font-bold text-gray-400 uppercase mb-1 block">လစာ</label>
+                                            <input type="number" value={income} onChange={e => setIncome(Number(e.target.value))} className="input-field w-full p-3 rounded-xl bg-slate-50 text-gray-700 font-bold outline-none" />
+                                        </div>
+                                        <div className="relative">
+                                            <div className="flex justify-between mb-1">
+                                                <label className="text-[10px] font-bold text-gray-400 uppercase block">ပုံသေစရိတ်</label>
+                                                <button onClick={() => setShowCalc(true)} className="text-[10px] text-indigo-600 font-bold hover:underline">တွက်မယ်</button>
+                                            </div>
+                                            <input type="number" value={fixedCost} onChange={e => setFixedCost(Number(e.target.value))} className="input-field w-full p-3 rounded-xl bg-slate-50 text-gray-700 font-bold outline-none" />
+                                        </div>
+                                        <div className="col-span-2">
+                                            <label className="text-[10px] font-bold text-gray-400 uppercase mb-1 block">စုငွေ (Goal) 🎯</label>
+                                            <input type="number" value={savingsGoal} onChange={e => setSavingsGoal(Number(e.target.value))} className="input-field w-full p-3 rounded-xl bg-yellow-50 text-orange-600 font-bold outline-none border border-yellow-100" />
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Add Expenses Form */}
+                                <div>
+                                    <h3 className="font-bold text-gray-700 mb-3 ml-2 text-sm">📝 စာရင်းသွင်းရန်</h3>
+                                    <div className="bg-white p-5 rounded-3xl shadow-lg shadow-slate-200 border border-slate-100 space-y-4">
+                                        {/* Standard Inputs */}
+                                        {[
+                                            { label: 'အစားအသောက်', icon: '🍛', val: food, set: setFood },
+                                            { label: 'ကားခ / လမ်းစရိတ်', icon: '🚌', val: transport, set: setTransport }
+                                        ].map((inp, i) => (
+                                            <div key={i} className="flex items-center gap-3">
+                                                <div className="w-12 h-12 bg-slate-50 rounded-2xl flex items-center justify-center text-xl shadow-sm border border-slate-100">{inp.icon}</div>
+                                                <div className="flex-1">
+                                                    <input type="number" placeholder={inp.label} className="input-field w-full p-3.5 rounded-xl bg-slate-50 text-gray-800 outline-none font-medium placeholder-gray-400" value={inp.val} onChange={e => inp.set(e.target.value)} />
+                                                </div>
+                                            </div>
+                                        ))}
+
+                                        {/* Custom Inputs */}
+                                        {customItems.map((item, index) => (
+                                            <div key={item.id} className="animate-fade-in pt-2">
+                                                <div className="flex items-start gap-3">
+                                                    <div className="w-12 h-12 bg-slate-50 rounded-2xl flex items-center justify-center text-xl shadow-sm border border-slate-100 mt-1">🛍️</div>
+                                                    <div className="flex-1 grid grid-cols-5 gap-2">
+                                                        <div className="col-span-3">
+                                                            <input type="text" placeholder="ခေါင်းစဉ်" className="input-field w-full p-3.5 rounded-xl bg-slate-50 text-gray-800 outline-none font-medium text-sm" 
+                                                                value={item.title} onChange={e => updateCustomRow(item.id, 'title', e.target.value)} />
+                                                        </div>
+                                                        <div className="col-span-2 relative">
+                                                            <input type="number" placeholder="ပမာဏ" className="input-field w-full p-3.5 rounded-xl bg-slate-50 text-gray-800 outline-none font-medium text-sm" 
+                                                                value={item.amount} onChange={e => updateCustomRow(item.id, 'amount', e.target.value)} />
+                                                            {customItems.length > 1 && (
+                                                                <button onClick={() => removeCustomRow(item.id)} className="absolute -top-2 -right-2 bg-red-100 text-red-500 rounded-full w-6 h-6 flex items-center justify-center text-xs font-bold shadow-sm">✕</button>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ))}
+                                        
+                                        <div className="flex gap-2 pt-2">
+                                            <button onClick={addCustomRow} className="flex-1 py-3.5 rounded-xl border-2 border-dashed border-slate-200 text-slate-400 font-bold text-sm hover:border-indigo-300 hover:text-indigo-500 transition">
+                                                + ထပ်ထည့်ရန်
+                                            </button>
+                                            <button onClick={handleAddAll} className="flex-[2] bg-gray-900 text-white py-3.5 rounded-xl font-bold shadow-lg shadow-gray-300 active:scale-95 transition hover:bg-black">
+                                                သိမ်းမည်
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* --- HISTORY PAGE --- */}
+                    {currentPage === 'history' && (
+                        <div className="flex-1 pb-28 bg-white animate-fade-in">
+                            <div className="bg-gray-900 p-6 pt-8 pb-6 text-white sticky top-0 z-10 shadow-lg">
+                                <div className="flex items-center justify-between mb-2">
+                                    <div className="flex items-center gap-3">
+                                        <button onClick={() => setCurrentPage('home')} className="w-10 h-10 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/20 transition backdrop-blur-md">
+                                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" /></svg>
+                                        </button>
+                                        <h1 className="text-xl font-bold tracking-tight">မှတ်တမ်းများ</h1>
+                                    </div>
+                                    <span className="text-xs font-bold bg-indigo-500 px-3 py-1 rounded-full text-white shadow-lg shadow-indigo-900/50">{COUNTRY_DATA[selectedCountry].name}</span>
+                                </div>
+                            </div>
+
+                            <div className="p-6">
+                                {/* Calendar Controls */}
+                                <div className="flex justify-between items-center mb-6 bg-slate-50 p-1.5 rounded-2xl border border-slate-100">
+                                    <button onClick={() => changeMonth(-1)} className="p-3 bg-white rounded-xl shadow-sm text-slate-600 hover:bg-slate-50 active:scale-95 transition">◀</button>
+                                    <span className="font-bold text-lg text-slate-700">{monthNames[month]} {year}</span>
+                                    <button onClick={() => changeMonth(1)} className="p-3 bg-white rounded-xl shadow-sm text-slate-600 hover:bg-slate-50 active:scale-95 transition">▶</button>
+                                </div>
+
+                                <div className="calendar-grid mb-3 px-1">
+                                    {['S','M','T','W','T','F','S'].map(d => <div key={d} className="text-center text-xs font-bold text-slate-400">{d}</div>)}
+                                </div>
+
+                                <div className="calendar-grid mb-8">
+                                    {Array.from({ length: firstDayOfWeek }).map((_, i) => <div key={`empty-${i}`}></div>)}
+                                    {Array.from({ length: daysInMonth }).map((_, i) => {
+                                        const day = i + 1;
+                                        const cellDate = new Date(year, month, day);
+                                        const offsetDate = new Date(cellDate.getTime() - (cellDate.getTimezoneOffset() * 60000)); 
+                                        const cellKey = offsetDate.toISOString().split('T')[0];
+                                        const hasData = expenses.some(e => e.dateKey === cellKey);
+                                        const isSelected = cellKey === selectedDateKey;
+                                        const isToday = cellKey === todayKey;
+
+                                        return (
+                                            <div key={day} onClick={() => setSelectedDateKey(cellKey)}
+                                                className={`aspect-square rounded-2xl flex flex-col items-center justify-center cursor-pointer transition-all duration-300 relative
+                                                    ${isSelected ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-200 scale-110 z-10' : 'bg-slate-50 text-slate-600 hover:bg-slate-100'} 
+                                                    ${isToday && !isSelected ? 'border-2 border-indigo-200' : ''}`}>
+                                                <span className={`text-sm ${isToday || isSelected ? 'font-bold' : 'font-medium'}`}>{day}</span>
+                                                {hasData && <div className={`w-1.5 h-1.5 rounded-full mt-1 ${isSelected ? 'bg-white' : 'bg-emerald-400'}`}></div>}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+
+                                {/* Detail List */}
+                                <div className="animate-fade-in">
+                                    <div className="flex justify-between items-end mb-4 px-1">
+                                        <div>
+                                            <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">ရွေးချယ်ထားသောရက်</p>
+                                            <h2 className="text-xl font-bold text-slate-800">{new Date(selectedDateKey).toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' })}</h2>
+                                        </div>
+                                        <div className="text-right">
+                                            <p className="text-xs font-bold text-slate-400 uppercase">သုံးငွေ</p>
+                                            <p className="text-2xl font-black text-indigo-600">{selectedDateTotal.toLocaleString()} <span className="text-sm">{currency}</span></p>
+                                        </div>
+                                    </div>
+
+                                    <div className="space-y-3">
+                                        {selectedDateExpenses.length === 0 ? (
+                                            <div className="text-center py-10 bg-slate-50 rounded-3xl border border-dashed border-slate-200">
+                                                <p className="text-4xl mb-2">💤</p>
+                                                <p className="text-slate-400 text-sm font-medium">မှတ်တမ်းမရှိပါ</p>
+                                            </div>
+                                        ) : (
+                                            selectedDateExpenses.map(item => (
+                                                <div key={item.id} className="flex justify-between bg-white p-4 rounded-2xl shadow-sm border border-slate-100 items-center">
+                                                    <div>
+                                                        <span className="font-bold text-slate-700 block text-base">{item.name}</span>
+                                                        <span className="text-xs text-slate-400 font-medium bg-slate-100 px-2 py-0.5 rounded-md">{item.time}</span>
+                                                    </div>
+                                                    <div className="flex items-center gap-3">
+                                                        <span className="font-bold text-slate-800 text-lg">-{item.amount}</span>
+                                                        <button onClick={() => deleteExpenseItem(item.id)} className="w-8 h-8 flex items-center justify-center rounded-full bg-red-50 text-red-400 hover:bg-red-500 hover:text-white transition">
+                                                            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            ))
+                                        )}
+                                    </div>
+                                    
+                                    <div className="mt-10 text-center pb-4">
+                                        <button onClick={resetExpenses} className="text-xs font-bold text-red-400 hover:text-red-600 px-4 py-2 rounded-full hover:bg-red-50 transition">
+                                            ⚠️ Reset All Data
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* --- FLOATING BOTTOM NAV --- */}
+                    <div className="fixed bottom-6 left-1/2 transform -translate-x-1/2 w-[90%] max-w-sm bg-white/90 backdrop-blur-lg border border-white/20 shadow-2xl shadow-indigo-200 rounded-full flex justify-around py-4 px-6 z-40">
+                        <button onClick={() => setCurrentPage('home')} className={`flex flex-col items-center gap-1 transition duration-300 ${currentPage === 'home' ? 'text-indigo-600 scale-110' : 'text-slate-400 hover:text-slate-600'}`}>
+                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6"><path d="M11.47 3.84a.75.75 0 011.06 0l8.69 8.69a.75.75 0 101.06-1.06l-8.689-8.69a2.25 2.25 0 00-3.182 0l-8.69 8.69a.75.75 0 001.061 1.06l8.69-8.69z" /><path d="M12 5.432l8.159 8.159c.03.03.06.058.091.086v6.198c0 1.035-.84 1.875-1.875 1.875H15a.75.75 0 01-.75-.75v-4.5a.75.75 0 00-.75-.75h-3a.75.75 0 00-.75.75V21a.75.75 0 01-.75.75H5.625a1.875 1.875 0 01-1.875-1.875v-6.198a2.29 2.29 0 00.091-.086L12 5.43z" /></svg>
+                        </button>
+                        <div className="w-px h-8 bg-slate-200"></div>
+                        <button onClick={() => setCurrentPage('history')} className={`flex flex-col items-center gap-1 transition duration-300 ${currentPage === 'history' ? 'text-indigo-600 scale-110' : 'text-slate-400 hover:text-slate-600'}`}>
+                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6"><path d="M12.75 12.75a.75.75 0 11-1.5 0 .75.75 0 011.5 0zM7.5 15.75a.75.75 0 100-1.5.75.75 0 000 1.5zM8.25 17.25a.75.75 0 11-1.5 0 .75.75 0 011.5 0zM9.75 15.75a.75.75 0 100-1.5.75.75 0 000 1.5zM10.5 17.25a.75.75 0 11-1.5 0 .75.75 0 011.5 0zM12 15.75a.75.75 0 100-1.5.75.75 0 000 1.5zM12.75 17.25a.75.75 0 11-1.5 0 .75.75 0 011.5 0zM14.25 15.75a.75.75 0 100-1.5.75.75 0 000 1.5zM15 17.25a.75.75 0 11-1.5 0 .75.75 0 011.5 0zM16.5 15.75a.75.75 0 100-1.5.75.75 0 000 1.5zM15 12.75a.75.75 0 11-1.5 0 .75.75 0 011.5 0zM16.5 13.5a.75.75 0 100-1.5.75.75 0 000 1.5z" /><path fillRule="evenodd" d="M6.75 2.25A.75.75 0 017.5 3v1.5h9V3A.75.75 0 0118 3v1.5h.75a3 3 0 013 3v11.25a3 3 0 01-3 3H5.25a3 3 0 01-3-3V7.5a3 3 0 013-3H6V3a.75.75 0 01.75-.75zm13.5 9a1.5 1.5 0 00-1.5-1.5H5.25a1.5 1.5 0 00-1.5 1.5v7.5a1.5 1.5 0 001.5 1.5h13.5a1.5 1.5 0 001.5-1.5v-7.5z" clipRule="evenodd" /></svg>
+                        </button>
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
